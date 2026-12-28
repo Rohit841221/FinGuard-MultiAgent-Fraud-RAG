@@ -1,0 +1,10 @@
+streamlit
+scikit-learn
+numpy
+joblib
+langgraph
+langchain
+langchain-community
+langchain-huggingface
+faiss-cpu
+sentence-transformers
