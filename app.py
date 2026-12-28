@@ -1,8 +1,13 @@
 import time
 from typing import TypedDict, List
 import numpy as np
+import pandas as pd
 import joblib
 import streamlit as st
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestClassifier
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
@@ -12,9 +17,36 @@ st.set_page_config(page_title="FinGuard Multi-Agent AI", layout="centered")
 st.title("FinGuard AI: LangGraph Multi-Agent Fraud & Compliance System")
 st.caption("Powered by ML Risk Scoring + LangChain FAISS RAG + LangGraph Stateful Workflow")
 
+def train_fallback_model():
+    X, y = make_classification(
+        n_samples=10000, n_features=12, n_informative=8, n_redundant=2,
+        n_clusters_per_class=2, weights=[0.98, 0.02], flip_y=0.01, random_state=42
+    )
+    feature_names = [
+        "transaction_amount", "account_age_days", "tx_frequency_1h",
+        "tx_frequency_24h", "distance_from_home_km", "device_trust_score",
+        "merchant_risk_index", "avg_spend_ratio", "ip_reputation_score",
+        "foreign_currency_flag", "night_tx_flag", "failed_pin_attempts"
+    ]
+    df = pd.DataFrame(X, columns=feature_names)
+    df["velocity_risk_ratio"] = df["tx_frequency_1h"] / (np.abs(df["tx_frequency_24h"]) + 1.0)
+    df["amount_to_trust_ratio"] = df["transaction_amount"] / (np.abs(df["device_trust_score"]) + 1.0)
+
+    X_train, _, y_train, _ = train_test_split(df, y, test_size=0.2, stratify=y, random_state=42)
+    scaler = StandardScaler()
+    X_train_scaled = scaler.fit_transform(X_train)
+
+    model = RandomForestClassifier(n_estimators=150, max_depth=10, class_weight="balanced", random_state=42)
+    model.fit(X_train_scaled, y_train)
+    return model, scaler
+
 @st.cache_resource
 def load_resources():
-    artifact = joblib.load("fraud_detection_pipeline.pkl")
+    try:
+        artifact = joblib.load("fraud_detection_pipeline.pkl")
+        model, scaler = artifact["model"], artifact["scaler"]
+    except Exception:
+        model, scaler = train_fallback_model()
     
     policy_docs = [
         Document(
@@ -37,7 +69,7 @@ def load_resources():
     
     embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
     vectorstore = FAISS.from_documents(policy_docs, embeddings)
-    return artifact["model"], artifact["scaler"], vectorstore
+    return model, scaler, vectorstore
 
 ml_model, scaler, vectorstore = load_resources()
 
@@ -179,4 +211,3 @@ if st.button("Run LangGraph Compliance Pipeline"):
         
     st.info(f"**Compliance Audit Note:** {final_state['audit_summary']}")
     st.json(final_state["latencies"])
-
